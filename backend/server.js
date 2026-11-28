@@ -5,14 +5,15 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const multer = require("multer");
+const pdfParse = require("pdf-parse");
+const mammoth = require("mammoth");
 const Tesseract = require("tesseract.js");
-const path = require("path");
 
 require("dotenv").config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const ML_URL = "http://127.0.0.1:5001";
+const ML_URL = process.env.ML_URL || "http://127.0.0.1:5001";
 
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -20,6 +21,11 @@ app.use(express.json({ limit: "10mb" }));
 // ================= SCAN MODEL =================
 
 const scanSchema = new mongoose.Schema({
+  userId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    index: true
+  },
   scanType: { type: String, default: "Email" },
   inputText: { type: String, required: true },
   sender: { type: String, default: "" },
@@ -33,6 +39,7 @@ const scanSchema = new mongoose.Schema({
 
 const Scan =
   mongoose.models.Scan || mongoose.model("Scan", scanSchema);
+
 
 // ================= USER MODEL =================
 
@@ -62,6 +69,7 @@ const userSchema = new mongoose.Schema({
 const User =
   mongoose.models.User || mongoose.model("User", userSchema);
 
+
 // ================= JWT =================
 
 const createToken = (user) => {
@@ -71,6 +79,37 @@ const createToken = (user) => {
     { expiresIn: "7d" }
   );
 };
+
+
+// ================= AUTH MIDDLEWARE =================
+
+function verifyToken(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        error: "Please login to access your records."
+      });
+    }
+
+    const token = authHeader.split(" ")[1];
+
+    const decoded = jwt.verify(
+      token,
+      process.env.JWT_SECRET || "document-scam-detector-secret"
+    );
+
+    req.user = decoded;
+    next();
+
+  } catch (error) {
+    return res.status(401).json({
+      error: "Invalid or expired login session."
+    });
+  }
+}
+
 
 // ================= AUTH REGISTER =================
 
@@ -140,6 +179,7 @@ app.post("/api/auth/register", async (req, res) => {
   }
 });
 
+
 // ================= AUTH LOGIN =================
 
 app.post("/api/auth/login", async (req, res) => {
@@ -168,7 +208,10 @@ app.post("/api/auth/login", async (req, res) => {
       });
     }
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    const isMatch = await bcrypt.compare(
+      password,
+      user.password
+    );
 
     if (!isMatch) {
       return res.status(401).json({
@@ -199,6 +242,7 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
+
 // ================= ML HEALTH =================
 
 app.get("/api/ml/health", async (req, res) => {
@@ -214,6 +258,7 @@ app.get("/api/ml/health", async (req, res) => {
     });
   }
 });
+
 
 // ================= COMMON ML ANALYSIS =================
 
@@ -274,6 +319,7 @@ async function analyzeText(req, res) {
 
     if (mongoose.connection.readyState === 1) {
       savedScan = await Scan.create({
+        userId: req.user.id,
         scanType: normalizedType,
         inputText: cleanText,
         sender: sender || "",
@@ -305,16 +351,18 @@ async function analyzeText(req, res) {
   }
 }
 
+
 // ================= TEXT SCAN ROUTES =================
 
-app.post("/api/scan/email", analyzeText);
-app.post("/api/scan/text", analyzeText);
-app.post("/api/scan/sms", analyzeText);
-app.post("/api/scan/whatsapp", analyzeText);
+app.post("/api/scan/email", verifyToken, analyzeText);
+app.post("/api/scan/text", verifyToken, analyzeText);
+app.post("/api/scan/sms", verifyToken, analyzeText);
+app.post("/api/scan/whatsapp", verifyToken, analyzeText);
+
 
 // ================= URL SCAN =================
 
-app.post("/api/scan/url", async (req, res) => {
+app.post("/api/scan/url", verifyToken, async (req, res) => {
   try {
     const { url } = req.body;
 
@@ -341,7 +389,6 @@ app.post("/api/scan/url", async (req, res) => {
     }
 
     const hostname = parsedUrl.hostname.toLowerCase();
-
     const suspiciousReasons = [];
 
     if (parsedUrl.protocol !== "https:") {
@@ -388,6 +435,7 @@ app.post("/api/scan/url", async (req, res) => {
 
     if (mongoose.connection.readyState === 1) {
       savedScan = await Scan.create({
+        userId: req.user.id,
         scanType: "URL",
         inputText: url.trim(),
         prediction,
@@ -423,6 +471,7 @@ app.post("/api/scan/url", async (req, res) => {
   }
 });
 
+
 // ================= IMAGE OCR UPLOAD =================
 
 const storage = multer.memoryStorage();
@@ -447,88 +496,192 @@ const upload = multer({
   }
 });
 
-app.post("/api/scan/image", upload.single("image"), async (req, res) => {
-  try {
-    if (!req.file) {
-      return res.status(400).json({
-        error: "Please upload an image."
+app.post(
+  "/api/scan/image",
+  verifyToken,
+  upload.single("image"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({
+          error: "Please upload an image."
+        });
+      }
+
+      const ocrResult = await Tesseract.recognize(
+        req.file.buffer,
+        "eng"
+      );
+
+      const extractedText = ocrResult.data.text.trim();
+
+      if (!extractedText) {
+        return res.status(400).json({
+          error: "No readable text found in the image."
+        });
+      }
+
+      const mlResponse = await fetch(`${ML_URL}/predict`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          text: extractedText
+        })
       });
-    }
 
-    const ocrResult = await Tesseract.recognize(
-      req.file.buffer,
-      "eng"
-    );
+      const result = await mlResponse.json();
 
-    const extractedText = ocrResult.data.text.trim();
+      if (!mlResponse.ok) {
+        return res.status(mlResponse.status).json(result);
+      }
 
-    if (!extractedText) {
-      return res.status(400).json({
-        error: "No readable text found in the image."
-      });
-    }
+      let riskLevel = "Low";
 
-    const mlResponse = await fetch(`${ML_URL}/predict`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        text: extractedText
-      })
-    });
+      if (result.prediction === "Phishing Email") {
+        riskLevel =
+          Number(result.confidence) >= 80
+            ? "High"
+            : "Medium";
+      }
 
-    const result = await mlResponse.json();
+      let savedScan = null;
 
-    if (!mlResponse.ok) {
-      return res.status(mlResponse.status).json(result);
-    }
+      if (mongoose.connection.readyState === 1) {
+        savedScan = await Scan.create({
+          userId: req.user.id,
+          scanType: "Image",
+          inputText: extractedText,
+          prediction: result.prediction,
+          verdict: result.verdict,
+          confidence: result.confidence,
+          message: result.message,
+          riskLevel
+        });
+      }
 
-    let riskLevel = "Low";
-
-    if (result.prediction === "Phishing Email") {
-      riskLevel =
-        Number(result.confidence) >= 80
-          ? "High"
-          : "Medium";
-    }
-
-    let savedScan = null;
-
-    if (mongoose.connection.readyState === 1) {
-      savedScan = await Scan.create({
+      return res.json({
+        ...result,
         scanType: "Image",
-        inputText: extractedText,
-        prediction: result.prediction,
-        verdict: result.verdict,
-        confidence: result.confidence,
-        message: result.message,
-        riskLevel
+        extractedText,
+        riskLevel,
+        scanId: savedScan ? savedScan._id : null,
+        saved: Boolean(savedScan),
+        modelNote: "Text was extracted from the image using OCR and analyzed by the email-trained ML model."
+      });
+
+    } catch (error) {
+      console.error("Image scan error:", error.message);
+
+      return res.status(500).json({
+        error: error.message || "Unable to analyze image."
       });
     }
+  }
+);
 
-    return res.json({
-      ...result,
-      scanType: "Image",
-      extractedText,
-      riskLevel,
-      scanId: savedScan ? savedScan._id : null,
-      saved: Boolean(savedScan),
-      modelNote: "Text was extracted from the image using OCR and analyzed by the email-trained ML model."
-    });
 
-  } catch (error) {
-    console.error("Image scan error:", error.message);
 
-    return res.status(500).json({
-      error: error.message || "Unable to analyze image."
-    });
+// ================= OFFER LETTER PDF / DOCX SCANNER =================
+
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const name = file.originalname.toLowerCase();
+    const isPdf = name.endsWith(".pdf") && file.mimetype === "application/pdf";
+    const isDocx = name.endsWith(".docx") &&
+      file.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    if (isPdf || isDocx) return cb(null, true);
+    cb(new Error("Only PDF and DOCX files are allowed."));
   }
 });
 
-// ================= SCAN HISTORY =================
+app.post(
+  "/api/scan/offer-letter",
+  verifyToken,
+  documentUpload.single("document"),
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: "Please upload a PDF or DOCX offer letter." });
+      }
 
-app.get("/api/scan/history", async (req, res) => {
+      const filename = req.file.originalname.toLowerCase();
+      let extractedText = "";
+
+      if (filename.endsWith(".pdf")) {
+        const parsed = await pdfParse(req.file.buffer);
+        extractedText = (parsed.text || "").trim();
+      } else {
+        const parsed = await mammoth.extractRawText({ buffer: req.file.buffer });
+        extractedText = (parsed.value || "").trim();
+      }
+
+      if (!extractedText) {
+        return res.status(400).json({
+          error: "No readable text found. Please upload a text-based PDF or DOCX file."
+        });
+      }
+
+      extractedText = extractedText.slice(0, 30000);
+
+      const mlResponse = await fetch(`${ML_URL}/predict`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: extractedText })
+      });
+
+      const result = await mlResponse.json();
+
+      if (!mlResponse.ok) {
+        return res.status(mlResponse.status).json(result);
+      }
+
+      let riskLevel = "Low";
+      if (result.prediction === "Phishing Email") {
+        riskLevel = Number(result.confidence) >= 80 ? "High" : "Medium";
+      }
+
+      let savedScan = null;
+
+      if (mongoose.connection.readyState === 1) {
+        savedScan = await Scan.create({
+          userId: req.user.id,
+          scanType: "Offer Letter",
+          inputText: extractedText,
+          prediction: result.prediction,
+          verdict: result.verdict,
+          confidence: result.confidence,
+          message: result.message,
+          riskLevel
+        });
+      }
+
+      return res.json({
+        ...result,
+        scanType: "Offer Letter",
+        fileName: req.file.originalname,
+        extractedText,
+        riskLevel,
+        scanId: savedScan ? savedScan._id : null,
+        saved: Boolean(savedScan),
+        modelNote: "The extracted offer-letter text was analyzed using the existing phishing-email-trained ML model. This is an indicative result, not a dedicated job-offer fraud assessment."
+      });
+
+    } catch (error) {
+      console.error("Offer letter scan error:", error.message);
+      return res.status(500).json({
+        error: error.message || "Unable to analyze offer letter."
+      });
+    }
+  }
+);
+// ================= USER-WISE SCAN HISTORY =================
+
+app.get("/api/scan/history", verifyToken, async (req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({
@@ -536,9 +689,12 @@ app.get("/api/scan/history", async (req, res) => {
       });
     }
 
-    const history = await Scan.find()
+    const history = await Scan.find({
+      userId: req.user.id
+    })
       .sort({ createdAt: -1 })
-      .limit(100);
+      .limit(100)
+      .lean();
 
     return res.json(history);
 
@@ -546,13 +702,80 @@ app.get("/api/scan/history", async (req, res) => {
     console.error("History error:", error.message);
 
     return res.status(500).json({
-      error: "Unable to load scan history."
+      error: "Unable to load your scan history."
     });
   }
 });
 
+
+// ================= USER-WISE REPORTS =================
+
+app.get("/api/reports", verifyToken, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        error: "MongoDB is not connected."
+      });
+    }
+
+    const scans = await Scan.find({
+      userId: req.user.id
+    }).lean();
+
+    const totalAnalyses = scans.length;
+
+    const highRiskCases = scans.filter(scan =>
+      ["High", "Critical"].includes(scan.riskLevel)
+    ).length;
+
+    const scamDetected = scans.filter(scan =>
+      /phishing|suspicious/i.test(
+        `${scan.prediction || ""} ${scan.verdict || ""}`
+      )
+    ).length;
+
+    const safeAnalyses = totalAnalyses - scamDetected;
+
+    const levels = [
+      "Low",
+      "Medium",
+      "High",
+      "Critical"
+    ];
+
+    const riskDistribution = levels.map(level => {
+      const count = scans.filter(
+        scan => scan.riskLevel === level
+      ).length;
+
+      return {
+        level,
+        count,
+        percentage: totalAnalyses
+          ? Math.round((count / totalAnalyses) * 100)
+          : 0
+      };
+    });
+
+    return res.json({
+      totalAnalyses,
+      highRiskCases,
+      scamDetected,
+      safeAnalyses,
+      riskDistribution
+    });
+
+  } catch (error) {
+    console.error("Reports error:", error.message);
+
+    return res.status(500).json({
+      error: "Unable to load reports."
+    });
+  }
+});
+
+
 // ================= API 404 HANDLER =================
-// IMPORTANT: Keep this AFTER all API routes.
 
 app.use("/api", (req, res) => {
   return res.status(404).json({
@@ -560,6 +783,7 @@ app.use("/api", (req, res) => {
     error: "API route not found."
   });
 });
+
 
 // ================= GENERAL ERROR HANDLER =================
 
@@ -571,11 +795,13 @@ app.use((error, req, res, next) => {
   });
 });
 
+
 // ================= HOME =================
 
 app.get("/", (req, res) => {
   res.send("Document Scam Detector Backend is Running!");
 });
+
 
 // ================= START SERVER =================
 
@@ -597,3 +823,7 @@ async function startServer() {
 }
 
 startServer();
+
+
+
+

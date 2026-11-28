@@ -1,4 +1,4 @@
-
+﻿
 import { useState } from "react";
 import {
   Upload,
@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 
-const API = "http://localhost:5000/api/scan";
+const API = `${import.meta.env.VITE_API_URL || "http://localhost:5000"}/api/scan`;
 
 const modes = [
   { id: "email", name: "Email", Icon: Mail },
@@ -24,7 +24,8 @@ const modes = [
   { id: "sms", name: "SMS", Icon: MessageSquare },
   { id: "whatsapp", name: "WhatsApp", Icon: MessageCircle },
   { id: "url", name: "Website URL", Icon: Link },
-  { id: "file", name: "Image / Screenshot", Icon: Upload }
+  { id: "file", name: "Image / Screenshot", Icon: Upload },
+  { id: "offer-letter", name: "Offer Letter", Icon: FileText }
 ];
 
 const scanTypeNames = {
@@ -68,7 +69,7 @@ export default function NewScan() {
         : "Low Risk";
 
   const displayScanType =
-    mode === "file" ? "IMAGE" : mode.toUpperCase();
+    mode === "file" ? "IMAGE" : mode === "offer-letter" ? "OFFER LETTER" : mode.toUpperCase();
 
   function resetScan() {
     setText("");
@@ -88,12 +89,12 @@ export default function NewScan() {
     setError("");
     setResult(null);
 
-    if (mode === "file" && !file) {
-      setError("Please select an image or screenshot.");
+    if ((mode === "file" || mode === "offer-letter") && !file) {
+      setError(mode === "offer-letter" ? "Please select a PDF or DOCX offer letter." : "Please select an image or screenshot.");
       return;
     }
 
-    if (mode !== "file" && !text.trim()) {
+    if (mode !== "file" && mode !== "offer-letter" && !text.trim()) {
       setError("Please enter content before starting the scan.");
       return;
     }
@@ -112,17 +113,28 @@ export default function NewScan() {
       }
     }
 
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      setError("Please login before scanning.");
+      return;
+    }
+
     setLoading(true);
 
     try {
       let response;
+      const authHeaders = {
+        Authorization: `Bearer ${token}`
+      };
 
-      if (mode === "file") {
+      if (mode === "file" || mode === "offer-letter") {
         const formData = new FormData();
-        formData.append("image", file);
+        formData.append(mode === "offer-letter" ? "document" : "image", file);
 
-        response = await fetch(`${API}/image`, {
+        response = await fetch(mode === "offer-letter" ? `${API}/offer-letter` : `${API}/image`, {
           method: "POST",
+          headers: authHeaders,
           body: formData
         });
 
@@ -130,6 +142,7 @@ export default function NewScan() {
         response = await fetch(`${API}/url`, {
           method: "POST",
           headers: {
+            ...authHeaders,
             "Content-Type": "application/json"
           },
           body: JSON.stringify({
@@ -143,6 +156,7 @@ export default function NewScan() {
         response = await fetch(`${API}/${endpoint}`, {
           method: "POST",
           headers: {
+            ...authHeaders,
             "Content-Type": "application/json"
           },
           body: JSON.stringify({
@@ -336,6 +350,21 @@ export default function NewScan() {
             </>
           )}
 
+          {mode === "offer-letter" && (
+            <>
+              <div className="form-title">
+                <h3>Offer Letter Security Analysis</h3>
+                <p>Upload a job offer letter in PDF or DOCX format. Maximum size: 5 MB.</p>
+              </div>
+              <input
+                className="text-input"
+                type="file"
+                accept=".pdf,.docx"
+                onChange={e => setFile(e.target.files?.[0] || null)}
+              />
+              {file && <p className="file-selected">{file.name}</p>}
+            </>
+          )}
           {/* IMAGE INPUT */}
 
           {mode === "file" && (
@@ -542,20 +571,61 @@ export default function NewScan() {
                 </ul>
               </div>
             )}
+            {/* AI EXPLANATION */}
 
-            {/* EXPLANATION */}
+            {result.aiExplanation && (
+              <div className="insight-card ai-explanation-card">
+                <h3>
+                  <ShieldCheck size={20} color="#079866" />
+                  AI-Powered Explanation
+                  <span className="ai-tag">EXPLAINABLE ML</span>
+                </h3>
+
+                <p>{result.aiExplanation.summary}</p>
+
+                {result.aiExplanation.indicators?.length > 0 && (
+                  <div className="ai-indicators">
+                    <h4>Words Influencing ML Prediction</h4>
+                    <p className="ai-subtitle">
+                      These text features contributed positively to the prediction.
+                      Contribution values are not probabilities.
+                    </p>
+
+                    {result.aiExplanation.indicators.map((item, index) => (
+                      <div className="ai-indicator" key={`${item.term}-${index}`}>
+                        <div className="ai-indicator-info">
+                          <strong>{item.term}</strong>
+                          <span>Contribution: {Number(item.impact).toFixed(5)}</span>
+                        </div>
+                        <div className="ai-indicator-track">
+                          <div
+                            className="ai-indicator-fill"
+                            style={{
+                              width: `${Math.max(2, Math.min(100, Number(item.impact) * 100))}%`
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {result.aiExplanation.method && (
+                  <p className="ai-method">
+                    Analysis method: {result.aiExplanation.method}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* GENERAL ANALYSIS */}
 
             <div className="insight-card">
               <h3>
                 <Info size={19} />
                 Analysis Explanation
               </h3>
-
-              <p>
-                {result.message ||
-                  "No additional details were provided."
-                }
-              </p>
+              <p>{result.message || "No additional details were provided."}</p>
             </div>
 
             {/* MODEL NOTE */}
@@ -566,26 +636,32 @@ export default function NewScan() {
                   <Info size={19} />
                   Detection Model Information
                 </h3>
-
                 <p>{result.modelNote}</p>
               </div>
             )}
 
-            {/* RECOMMENDATIONS */}
+            {/* DYNAMIC RECOMMENDATIONS */}
 
             <div className="recommendation-card">
               <h3>
                 <ShieldCheck size={19} />
                 Security Recommendations
               </h3>
-
               <ul>
-                <li>Do not share OTP, passwords or banking details.</li>
-                <li>Verify the sender through official channels.</li>
-                <li>Do not make payments without independent verification.</li>
-                <li>Do not open suspicious links or attachments.</li>
+                {(result.aiExplanation?.recommendations?.length
+                  ? result.aiExplanation.recommendations
+                  : [
+                      "Do not share OTP, passwords or banking details.",
+                      "Verify the sender through official channels.",
+                      "Do not make payments without independent verification.",
+                      "Do not open suspicious links or attachments."
+                    ]
+                ).map((recommendation, index) => (
+                  <li key={index}>{recommendation}</li>
+                ))}
               </ul>
             </div>
+
 
             {/* DISCLAIMER */}
 
@@ -628,3 +704,8 @@ export default function NewScan() {
     </div>
   );
 }
+
+
+
+
+

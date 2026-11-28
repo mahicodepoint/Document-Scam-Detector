@@ -10,30 +10,39 @@ export default function History() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Load scan history
+  // Fetch only the logged-in user's history
   const loadHistory = async (showLoading = true) => {
-    try {
-      if (showLoading) {
-        setLoading(true);
-      }
+    const token = localStorage.getItem("token");
 
+    if (!token) {
+      setError("Please login to view your scan history.");
+      setLoading(false);
+      return;
+    }
+
+    try {
+      if (showLoading) setLoading(true);
       setError("");
 
-      const response = await fetch(`${API}/history`);
-
-      if (!response.ok) {
-        throw new Error(`Unable to load history (${response.status}).`);
-      }
+      const response = await fetch(`${API}/history`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        }
+      });
 
       const data = await response.json();
 
-      const records = Array.isArray(data)
-        ? data
-        : Array.isArray(data.scans)
-        ? data.scans
-        : [];
+      if (response.status === 401) {
+        throw new Error("Your session has expired. Please login again.");
+      }
 
-      setRows(records);
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to load scan history.");
+      }
+
+      setRows(Array.isArray(data) ? data : data.scans || []);
     } catch (err) {
       setError(err.message || "Something went wrong.");
     } finally {
@@ -41,37 +50,46 @@ export default function History() {
     }
   };
 
-  // Initial history loading
+  // Initial loading
   useEffect(() => {
     let ignore = false;
 
     const fetchHistory = async () => {
-      try {
-        const response = await fetch(`${API}/history`);
+      const token = localStorage.getItem("token");
 
-        if (!response.ok) {
-          throw new Error(`Unable to load history (${response.status}).`);
+      if (!token) {
+        if (!ignore) {
+          setError("Please login to view your scan history.");
+          setLoading(false);
         }
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API}/history`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          }
+        });
 
         const data = await response.json();
 
-        if (!ignore) {
-          const records = Array.isArray(data)
-            ? data
-            : Array.isArray(data.scans)
-            ? data.scans
-            : [];
+        if (!response.ok) {
+          throw new Error(
+            data.message || "Unable to load scan history."
+          );
+        }
 
-          setRows(records);
+        if (!ignore) {
+          setRows(Array.isArray(data) ? data : data.scans || []);
         }
       } catch (err) {
         if (!ignore) {
           setError(err.message || "Something went wrong.");
         }
       } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
+        if (!ignore) setLoading(false);
       }
     };
 
@@ -82,7 +100,7 @@ export default function History() {
     };
   }, []);
 
-  // Search and date filter
+  // Search and date filters
   const filteredRows = useMemo(() => {
     const now = new Date();
 
@@ -93,7 +111,8 @@ export default function History() {
       )
       .filter((item) => {
         const type = item.scanType || "Text";
-        const preview = item.inputText || item.extractedText || "";
+        const preview =
+          item.inputText || item.extractedText || item.url || "";
         const risk = item.riskLevel || "Unknown";
         const prediction = item.prediction || item.verdict || "";
         const date = new Date(item.createdAt);
@@ -131,7 +150,6 @@ export default function History() {
       });
   }, [rows, search, filter]);
 
-  // Risk badge styling
   const getRiskClass = (risk) => {
     const value = (risk || "").toLowerCase();
 
@@ -142,15 +160,12 @@ export default function History() {
     return "medium";
   };
 
-  // Format date
   const formatDate = (date) => {
     if (!date) return "N/A";
 
     const parsedDate = new Date(date);
 
-    if (isNaN(parsedDate.getTime())) {
-      return "N/A";
-    }
+    if (isNaN(parsedDate.getTime())) return "N/A";
 
     return parsedDate.toLocaleString("en-IN", {
       day: "2-digit",
@@ -167,7 +182,7 @@ export default function History() {
         <div>
           <h1>Analysis History</h1>
           <p>
-            Review your previous Document Scam Detector assessments.
+            View and manage your personal scan assessments.
           </p>
         </div>
 
@@ -200,14 +215,11 @@ export default function History() {
           </select>
         </div>
 
-        {loading && (
-          <p>Loading scan history...</p>
-        )}
+        {loading && <p>Loading your scan history...</p>}
 
         {!loading && error && (
           <div className="error-message">
             <p>{error}</p>
-
             <button onClick={() => loadHistory(true)}>
               Try Again
             </button>
@@ -249,9 +261,7 @@ export default function History() {
 
                     return (
                       <tr key={item._id || index}>
-                        <td>
-                          <b>{type}</b>
-                        </td>
+                        <td><b>{type}</b></td>
 
                         <td title={preview}>
                           {preview.length > 65
@@ -260,15 +270,12 @@ export default function History() {
                         </td>
 
                         <td>
-                          <span
-                            className={`risk ${getRiskClass(risk)}`}
-                          >
+                          <span className={`risk ${getRiskClass(risk)}`}>
                             {risk}
                           </span>
                         </td>
 
                         <td>{score}</td>
-
                         <td>{formatDate(item.createdAt)}</td>
                       </tr>
                     );
@@ -276,7 +283,7 @@ export default function History() {
                 ) : (
                   <tr>
                     <td colSpan="5">
-                      No scan records found.
+                      No scan records found for your account.
                     </td>
                   </tr>
                 )}

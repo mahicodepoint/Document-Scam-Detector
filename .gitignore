@@ -7,3 +7,11 @@ dist/
 build/
 *.log
 npm-debug.log*
+
+# Generated and local files
+__pycache__/
+*.pyc
+*.joblib
+ml-service/dataset/fake_job_postings.csv
+ml-service/dataset/job_scam_dataset.csv
+backend/eng.traineddata
