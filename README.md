@@ -186,8 +186,9 @@ The system is intended as an **assistance and awareness tool** and should not be
 ## 👩‍💻 Developer
 
 **Mahima Yadav**
+Live Demo: https://document-scam-detector.vercel.app/
 
-GitHub: [mahicodepoint](https://github.com/mahicodepoint)
+GitHub Repository: https://github.com/mahicodepoint/Document-Scam-Detector
 
 ## 📄 License
 
