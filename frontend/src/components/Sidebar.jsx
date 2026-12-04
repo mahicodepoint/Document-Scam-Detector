@@ -1,6 +1,7 @@
-﻿import {
+﻿
+import {
   ShieldCheck, Home, ScanSearch, History,
-  FileWarning, Star, Settings, LogOut
+  FileWarning, Star, Settings, LogOut, X
 } from "lucide-react";
 
 const items = [
@@ -13,13 +14,28 @@ const items = [
 ];
 
 export default function Sidebar({
-  activePage, onNavigate, userName = "Customer", onLogout
+  activePage,
+  onNavigate,
+  userName = "Customer",
+  onLogout,
+  isOpen = false,
+  onClose
 }) {
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${isOpen ? "sidebar-open" : ""}`}>
       <div className="brand">
-        <div className="brand-icon"><ShieldCheck size={24}/></div>
+        <div className="brand-icon">
+          <ShieldCheck size={24} />
+        </div>
         <span>ScamShield</span>
+
+        <button
+          className="sidebar-close-btn"
+          onClick={onClose}
+          aria-label="Close sidebar"
+        >
+          <X size={22} />
+        </button>
       </div>
 
       <nav className="nav-list">
@@ -29,7 +45,7 @@ export default function Sidebar({
             className={`nav-item ${activePage === name ? "active" : ""}`}
             onClick={() => onNavigate(name)}
           >
-            <Icon size={18}/>
+            <Icon size={18} />
             <span>{name}</span>
           </button>
         ))}
@@ -46,7 +62,7 @@ export default function Sidebar({
       </div>
 
       <button className="nav-item logout-button" onClick={onLogout}>
-        <LogOut size={18}/>
+        <LogOut size={18} />
         <span>Logout</span>
       </button>
     </aside>

@@ -1,4 +1,6 @@
-﻿import { useState } from "react";
+﻿
+import { useState } from "react";
+import { Menu, X } from "lucide-react";
 import Sidebar from "./components/Sidebar";
 import Home from "./pages/Home";
 import NewScan from "./pages/NewScan";
@@ -13,6 +15,8 @@ import "./App.css";
 export default function App() {
   const [page, setPage] = useState("Home");
   const [authPage, setAuthPage] = useState("Login");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const [user, setUser] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("user") || "null");
@@ -29,6 +33,7 @@ export default function App() {
     setUser(null);
     setPage("Home");
     setAuthPage("Login");
+    setMobileMenuOpen(false);
   };
 
   if (!token || !user) {
@@ -36,6 +41,11 @@ export default function App() {
       ? <Register onLogin={() => setAuthPage("Login")} />
       : <Login onRegister={() => setAuthPage("Register")} />;
   }
+
+  const handleNavigate = (nextPage) => {
+    setPage(nextPage);
+    setMobileMenuOpen(false);
+  };
 
   const renderPage = () => {
     switch (page) {
@@ -50,28 +60,60 @@ export default function App() {
 
   return (
     <div className="app-shell">
+
+      {mobileMenuOpen && (
+        <button
+          className="mobile-overlay"
+          aria-label="Close navigation"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
       <Sidebar
         activePage={page}
-        onNavigate={setPage}
+        onNavigate={handleNavigate}
         userName={user.name}
         onLogout={logout}
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
       />
+
       <main className="main-area">
+
         <header className="topbar">
-          <div>
-            <div className="topbar-title">Scam Detection & Risk Analysis</div>
-            <div className="topbar-subtitle">
-              Protect yourself from suspicious messages, files and links.
+
+          <div className="topbar-left">
+            <button
+              className="mobile-menu-btn"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+            >
+              {mobileMenuOpen ? <X size={23} /> : <Menu size={23} />}
+            </button>
+
+            <div>
+              <div className="topbar-title">
+                Scam Detection & Risk Analysis
+              </div>
+              <div className="topbar-subtitle">
+                Protect yourself from suspicious messages, files and links.
+              </div>
             </div>
           </div>
+
           <div className="topbar-actions">
             <span className="secure-pill">Secure Analysis</span>
             <div className="profile-avatar">
               {(user.name || "U").charAt(0).toUpperCase()}
             </div>
           </div>
+
         </header>
-        <div className="page-container">{renderPage()}</div>
+
+        <div className="page-container">
+          {renderPage()}
+        </div>
+
       </main>
     </div>
   );
